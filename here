@@ -1,0 +1,553 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>OSRS Battleship</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts for retro style -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Press Start 2P', monospace;
+            cursor: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7" fill="black" stroke="white" stroke-width="1.5"/></svg>') 8 8, auto;
+        }
+
+        .cursor-pointer:hover {
+            cursor: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><polygon points="8,0 12,4 16,4 12,8 16,12 12,12 8,16 4,12 0,12 4,8 0,4 4,4" fill="yellow" stroke="black" stroke-width="0.5"/></svg>') 8 8, pointer;
+        }
+
+        /* OSRS-style button */
+        .osrs-btn {
+            background-color: #554a3a;
+            color: #ece4cb;
+            border: 2px solid #2e261f;
+            border-top: 2px solid #9d8e78;
+            border-left: 2px solid #9d8e78;
+            box-shadow: 2px 2px 0px #2e261f;
+            padding: 0.5rem 1rem;
+            text-shadow: 1px 1px #2e261f;
+        }
+
+        .osrs-btn:hover {
+            background-color: #6a5d4a;
+            box-shadow: 2px 2px 0px #1e1814;
+        }
+
+        .osrs-btn:active {
+            box-shadow: inset 1px 1px 0px #1e1814, inset -1px -1px 0px #9d8e78;
+        }
+
+        /* OSRS-style panel */
+        .osrs-panel {
+            background-color: #4a4130;
+            border: 2px solid #2e261f;
+            border-top: 2px solid #736750;
+            border-left: 2px solid #736750;
+            box-shadow: 4px 4px 0px #2e261f;
+        }
+    </style>
+</head>
+<body class="bg-gray-800 text-gray-200 flex flex-col items-center justify-center p-4 min-h-screen">
+
+    <div class="osrs-panel p-4 mb-4 max-w-lg w-full text-center">
+        <h1 class="text-2xl mb-2 text-yellow-300">Battleship of Gielinor</h1>
+        <p class="text-sm">Sink the enemy's vessels to claim victory!</p>
+    </div>
+
+    <div class="osrs-panel p-4 grid grid-cols-1 md:grid-cols-2 gap-8 max-w-4xl w-full">
+        <!-- Player's Board -->
+        <div class="flex flex-col items-center">
+            <h2 class="text-xl mb-2 text-green-400">Your Vessels</h2>
+            <canvas id="playerCanvas" class="border-4 border-gray-600 rounded-lg w-full max-w-md"></canvas>
+        </div>
+        <!-- AI's Board -->
+        <div class="flex flex-col items-center">
+            <h2 class="text-xl mb-2 text-red-400">Enemy Waters</h2>
+            <canvas id="enemyCanvas" class="border-4 border-gray-600 rounded-lg w-full max-w-md"></canvas>
+        </div>
+    </div>
+
+    <!-- Game Control & Status -->
+    <div class="osrs-panel p-4 mt-4 max-w-lg w-full flex flex-col items-center space-y-4">
+        <div id="messageBox" class="text-sm text-center min-h-[2rem] px-2 py-1 osrs-panel w-full">
+            Click 'Start Game' to begin.
+        </div>
+        <div class="flex space-x-4">
+            <button id="startButton" class="osrs-btn">
+                Start Game
+            </button>
+            <button id="rotateButton" class="osrs-btn hidden">
+                Rotate
+            </button>
+        </div>
+    </div>
+
+    <script>
+        // Game configuration
+        const CANVAS_SIZE = 400;
+        const GRID_SIZE = 6;
+        const SQUARE_SIZE = CANVAS_SIZE / GRID_SIZE;
+        // Ship sizes for the 6x6 board
+        const SHIP_SIZES = [4, 3, 3, 2];
+
+        // Canvas and game elements
+        const playerCanvas = document.getElementById('playerCanvas');
+        const enemyCanvas = document.getElementById('enemyCanvas');
+        const startButton = document.getElementById('startButton');
+        const rotateButton = document.getElementById('rotateButton');
+        const messageBox = document.getElementById('messageBox');
+        
+        // Canvas contexts
+        const playerCtx = playerCanvas.getContext('2d');
+        const enemyCtx = enemyCanvas.getContext('2d');
+
+        // Adjust canvas dimensions for high-DPI displays
+        const scale = window.devicePixelRatio;
+        playerCanvas.width = CANVAS_SIZE * scale;
+        playerCanvas.height = CANVAS_SIZE * scale;
+        enemyCanvas.width = CANVAS_SIZE * scale;
+        enemyCanvas.height = CANVAS_SIZE * scale;
+        playerCtx.scale(scale, scale);
+        enemyCtx.scale(scale, scale);
+
+        // Game state
+        let playerBoard = [];
+        let enemyBoard = [];
+        let playerShips = [];
+        let enemyShips = [];
+        let isPlayerTurn = false;
+        let gameActive = false;
+        let placementPhase = false;
+        let currentShipIndex = 0;
+        let currentShipOrientation = 'horizontal';
+
+        // Colors based on OSRS aesthetic
+        const COLOR = {
+            WATER: '#4a4130',
+            GRID_LINE: '#736750',
+            SHIP: '#9b7136',
+            PREVIEW_VALID: '#7ab24f',
+            PREVIEW_INVALID: '#e54335',
+            HIT: '#c82613',
+            MISS: '#7a705e',
+            SUNK: '#3a3528',
+            TEXT: '#ece4cb'
+        };
+
+        // Ship names for flavor text
+        const SHIP_NAMES = {
+            4: "Caravel",
+            3: "Cog",
+            2: "Junk"
+        };
+
+        /**
+         * Converts a grid coordinate to a canvas pixel position.
+         * @param {number} coord - The x or y grid coordinate.
+         * @returns {number} The corresponding pixel value.
+         */
+        const toPixels = (coord) => coord * SQUARE_SIZE;
+
+        /**
+         * Displays a message in the message box.
+         * @param {string} msg - The message to display.
+         * @param {string} color - The color for the message text.
+         */
+        function displayMessage(msg, color = COLOR.TEXT) {
+            messageBox.textContent = msg;
+            messageBox.style.color = color;
+        }
+
+        /**
+         * Creates a 2D array representing a game board.
+         * @returns {Array<Array<string>>} The initialized board.
+         */
+        function createBoard() {
+            return Array.from({ length: GRID_SIZE }, () =>
+                Array.from({ length: GRID_SIZE }, () => 'water')
+            );
+        }
+        
+        /**
+         * Draws the game board on a canvas.
+         * @param {CanvasRenderingContext2D} ctx - The canvas context.
+         * @param {Array<Array<string>>} board - The game board data.
+         * @param {boolean} showShips - Whether to show the ship locations.
+         */
+        function drawBoard(ctx, board, showShips) {
+            ctx.clearRect(0, 0, CANVAS_SIZE, CANVAS_SIZE);
+
+            // Draw water background
+            ctx.fillStyle = COLOR.WATER;
+            ctx.fillRect(0, 0, CANVAS_SIZE, CANVAS_SIZE);
+
+            // Draw grid lines
+            ctx.strokeStyle = COLOR.GRID_LINE;
+            ctx.lineWidth = 1;
+            for (let i = 0; i <= GRID_SIZE; i++) {
+                ctx.beginPath();
+                ctx.moveTo(toPixels(i), 0);
+                ctx.lineTo(toPixels(i), CANVAS_SIZE);
+                ctx.stroke();
+
+                ctx.beginPath();
+                ctx.moveTo(0, toPixels(i));
+                ctx.lineTo(CANVAS_SIZE, toPixels(i));
+                ctx.stroke();
+            }
+
+            // Draw board content
+            for (let r = 0; r < GRID_SIZE; r++) {
+                for (let c = 0; c < GRID_SIZE; c++) {
+                    const x = toPixels(c);
+                    const y = toPixels(r);
+
+                    if (board[r][c] === 'hit') {
+                        ctx.fillStyle = COLOR.HIT;
+                        ctx.fillRect(x, y, SQUARE_SIZE, SQUARE_SIZE);
+                    } else if (board[r][c] === 'miss') {
+                        ctx.fillStyle = COLOR.MISS;
+                        ctx.fillRect(x, y, SQUARE_SIZE, SQUARE_SIZE);
+                    } else if (showShips && board[r][c] === 'ship') {
+                        ctx.fillStyle = COLOR.SHIP;
+                        ctx.fillRect(x, y, SQUARE_SIZE, SQUARE_SIZE);
+                    }
+                }
+            }
+        }
+        
+        /**
+         * Renders the game boards.
+         */
+        function render() {
+            drawBoard(playerCtx, playerBoard, true);
+            drawBoard(enemyCtx, enemyBoard, false);
+        }
+
+        /**
+         * Places a single ship on a board (used for AI).
+         * @param {Array<Array<string>>} board - The game board.
+         * @param {number} size - The size of the ship.
+         * @returns {Object} The placed ship's details.
+         */
+        function placeAIShip(board, size) {
+            let placed = false;
+            let startRow, startCol, direction;
+            while (!placed) {
+                direction = Math.random() < 0.5 ? 'horizontal' : 'vertical';
+                startRow = Math.floor(Math.random() * GRID_SIZE);
+                startCol = Math.floor(Math.random() * GRID_SIZE);
+
+                // Check if the ship fits on the board
+                if (direction === 'horizontal') {
+                    if (startCol + size > GRID_SIZE) continue;
+                } else {
+                    if (startRow + size > GRID_SIZE) continue;
+                }
+
+                // Check for overlap with existing ships
+                let canPlace = true;
+                for (let i = 0; i < size; i++) {
+                    const currentRow = direction === 'vertical' ? startRow + i : startRow;
+                    const currentCol = direction === 'horizontal' ? startCol + i : startCol;
+                    if (board[currentRow][currentCol] !== 'water') {
+                        canPlace = false;
+                        break;
+                    }
+                }
+
+                if (canPlace) {
+                    for (let i = 0; i < size; i++) {
+                        const currentRow = direction === 'vertical' ? startRow + i : startRow;
+                        const currentCol = direction === 'horizontal' ? startCol + i : startCol;
+                        board[currentRow][currentCol] = 'ship';
+                    }
+                    placed = true;
+                }
+            }
+            return {
+                size,
+                startRow,
+                startCol,
+                direction,
+                hits: 0,
+                sunk: false,
+                name: SHIP_NAMES[size] || 'Vessel'
+            };
+        }
+
+        /**
+         * Checks if all ships on a board are sunk.
+         * @param {Array<Object>} shipsArray - The array of ships.
+         * @returns {boolean} True if all ships are sunk, otherwise false.
+         */
+        function areAllShipsSunk(shipsArray) {
+            return shipsArray.every(ship => ship.sunk);
+        }
+
+        /**
+         * Checks if a hit sinks a ship.
+         * @param {Array<Object>} shipsArray - The array of ships.
+         * @param {number} row - The row of the hit.
+         * @param {number} col - The column of the hit.
+         */
+        function checkSunk(shipsArray, row, col) {
+            for (const ship of shipsArray) {
+                const { startRow, startCol, direction, size } = ship;
+                if (direction === 'horizontal') {
+                    if (row === startRow && col >= startCol && col < startCol + size) {
+                        ship.hits++;
+                        if (ship.hits === size && !ship.sunk) {
+                            ship.sunk = true;
+                            displayMessage(`You sunk the enemy's ${ship.name}!`, '#ffbf00');
+                        }
+                    }
+                } else {
+                    if (col === startCol && row >= startRow && row < startCol + size) {
+                        ship.hits++;
+                        if (ship.hits === size && !ship.sunk) {
+                            ship.sunk = true;
+                            displayMessage(`You sunk the enemy's ${ship.name}!`, '#ffbf00');
+                        }
+                    }
+                }
+            }
+        }
+
+        /**
+         * Main game loop to handle turns.
+         */
+        async function gameLoop() {
+            if (!gameActive) return;
+
+            if (!isPlayerTurn) {
+                displayMessage("The enemy is thinking...");
+                await new Promise(resolve => setTimeout(resolve, 1000));
+                
+                let validShot = false;
+                let shotRow, shotCol;
+                while (!validShot) {
+                    shotRow = Math.floor(Math.random() * GRID_SIZE);
+                    shotCol = Math.floor(Math.random() * GRID_SIZE);
+                    if (playerBoard[shotRow][shotCol] !== 'hit' && playerBoard[shotRow][shotCol] !== 'miss') {
+                        validShot = true;
+                    }
+                }
+
+                const result = takeShot(playerBoard, shotRow, shotCol);
+                displayMessage(`The enemy ${result === 'hit' ? 'hit' : 'missed'} a vessel!`, result === 'hit' ? COLOR.HIT : COLOR.MISS);
+                
+                checkSunk(playerShips, shotRow, shotCol);
+                
+                render();
+                if (areAllShipsSunk(playerShips)) {
+                    gameActive = false;
+                    displayMessage("All your vessels have been sunk. You've been defeated!", COLOR.HIT);
+                } else {
+                    isPlayerTurn = true;
+                    displayMessage("Your turn. Click on the enemy board to fire a cannon!", COLOR.TEXT);
+                }
+            }
+        }
+        
+        /**
+         * Handles a shot at a specific coordinate.
+         * @param {Array<Array<string>>} board - The board being shot at.
+         * @param {number} row - The row of the shot.
+         * @param {number} col - The column of the shot.
+         * @returns {string} The result of the shot ('hit' or 'miss').
+         */
+        function takeShot(board, row, col) {
+            if (board[row][col] === 'ship') {
+                board[row][col] = 'hit';
+                return 'hit';
+            } else if (board[row][col] === 'water') {
+                board[row][col] = 'miss';
+                return 'miss';
+            }
+            return 'invalid';
+        }
+        
+        /**
+         * Checks if a ship can be placed at the given coordinates.
+         * @param {number} size - The size of the ship.
+         * @param {number} row - The starting row.
+         * @param {number} col - The starting column.
+         * @param {string} direction - 'horizontal' or 'vertical'.
+         * @returns {boolean} True if the placement is valid.
+         */
+        function isValidPlacement(size, row, col, direction) {
+            if (direction === 'horizontal') {
+                if (col + size > GRID_SIZE) return false;
+            } else {
+                if (row + size > GRID_SIZE) return false;
+            }
+            
+            for (let i = 0; i < size; i++) {
+                const currentRow = direction === 'vertical' ? row + i : row;
+                const currentCol = direction === 'horizontal' ? col + i : col;
+                if (playerBoard[currentRow][currentCol] !== 'water') {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        /**
+         * Initializes the game state and starts the game.
+         */
+        function initializeGame() {
+            playerBoard = createBoard();
+            enemyBoard = createBoard();
+            playerShips = [];
+            enemyShips = [];
+            currentShipIndex = 0;
+            currentShipOrientation = 'horizontal';
+
+            // Randomly place AI ships
+            for (const size of SHIP_SIZES) {
+                const newShip = placeAIShip(enemyBoard, size);
+                enemyShips.push(newShip);
+            }
+
+            // Start placement phase for the player
+            placementPhase = true;
+            startButton.textContent = "Restart Game";
+            rotateButton.classList.remove('hidden');
+            displayMessage(`Place your ${SHIP_NAMES[SHIP_SIZES[currentShipIndex]]} (${SHIP_SIZES[currentShipIndex]} tiles). Click on your board to place.`);
+            render();
+        }
+
+        // Event listener for player clicks on their own canvas for placement
+        playerCanvas.addEventListener('click', (e) => {
+            if (!placementPhase) return;
+
+            const rect = playerCanvas.getBoundingClientRect();
+            const x = e.clientX - rect.left;
+            const y = e.clientY - rect.top;
+            
+            const col = Math.floor(x / (rect.width / GRID_SIZE));
+            const row = Math.floor(y / (rect.height / GRID_SIZE));
+            const size = SHIP_SIZES[currentShipIndex];
+
+            if (isValidPlacement(size, row, col, currentShipOrientation)) {
+                // Place the ship on the board
+                for (let i = 0; i < size; i++) {
+                    const currentRow = currentShipOrientation === 'vertical' ? row + i : row;
+                    const currentCol = currentShipOrientation === 'horizontal' ? col + i : col;
+                    playerBoard[currentRow][currentCol] = 'ship';
+                }
+                playerShips.push({
+                    size,
+                    startRow: row,
+                    startCol: col,
+                    direction: currentShipOrientation,
+                    hits: 0,
+                    sunk: false,
+                    name: SHIP_NAMES[size]
+                });
+                
+                // Move to the next ship
+                currentShipIndex++;
+
+                if (currentShipIndex < SHIP_SIZES.length) {
+                    // Update message for next ship
+                    displayMessage(`Place your ${SHIP_NAMES[SHIP_SIZES[currentShipIndex]]} (${SHIP_SIZES[currentShipIndex]} tiles). Click on your board to place.`);
+                } else {
+                    // Placement is complete
+                    placementPhase = false;
+                    gameActive = true;
+                    isPlayerTurn = true;
+                    rotateButton.classList.add('hidden');
+                    displayMessage("Placement complete! Your turn. Click on the enemy board to fire a cannon!", COLOR.TEXT);
+                    playerCanvas.removeEventListener('mousemove', handlePlacementHover);
+                }
+                render();
+            } else {
+                displayMessage("Invalid placement! Try a different location.", COLOR.MISS);
+            }
+        });
+
+        // Hover functionality for manual placement
+        function handlePlacementHover(e) {
+            if (!placementPhase) return;
+
+            const rect = playerCanvas.getBoundingClientRect();
+            const x = e.clientX - rect.left;
+            const y = e.clientY - rect.top;
+            
+            const col = Math.floor(x / (rect.width / GRID_SIZE));
+            const row = Math.floor(y / (rect.height / GRID_SIZE));
+            const size = SHIP_SIZES[currentShipIndex];
+
+            // Re-draw the board to clear the previous preview
+            drawBoard(playerCtx, playerBoard, true);
+
+            const isValid = isValidPlacement(size, row, col, currentShipOrientation);
+            const previewColor = isValid ? COLOR.PREVIEW_VALID : COLOR.PREVIEW_INVALID;
+
+            for (let i = 0; i < size; i++) {
+                const currentRow = currentShipOrientation === 'vertical' ? row + i : row;
+                const currentCol = currentShipOrientation === 'horizontal' ? col + i : col;
+                
+                if (currentRow < GRID_SIZE && currentCol < GRID_SIZE) {
+                    playerCtx.fillStyle = previewColor;
+                    playerCtx.globalAlpha = 0.5;
+                    playerCtx.fillRect(toPixels(currentCol), toPixels(currentRow), SQUARE_SIZE, SQUARE_SIZE);
+                    playerCtx.globalAlpha = 1;
+                }
+            }
+        }
+        playerCanvas.addEventListener('mousemove', handlePlacementHover);
+
+        // Event listener for the rotate button
+        rotateButton.addEventListener('click', () => {
+            if (placementPhase) {
+                currentShipOrientation = currentShipOrientation === 'horizontal' ? 'vertical' : 'horizontal';
+                displayMessage(`Orientation set to ${currentShipOrientation}.`);
+            }
+        });
+
+        // Event listener for player clicks on the enemy canvas
+        enemyCanvas.addEventListener('click', (e) => {
+            if (!gameActive || !isPlayerTurn) return;
+
+            const rect = enemyCanvas.getBoundingClientRect();
+            const x = e.clientX - rect.left;
+            const y = e.clientY - rect.top;
+            
+            const col = Math.floor(x / (rect.width / GRID_SIZE));
+            const row = Math.floor(y / (rect.height / GRID_SIZE));
+
+            if (enemyBoard[row][col] === 'hit' || enemyBoard[row][col] === 'miss') {
+                displayMessage("You've already fired upon this square!", COLOR.MISS);
+                return;
+            }
+
+            const result = takeShot(enemyBoard, row, col);
+            displayMessage(`You ${result === 'hit' ? 'hit' : 'missed'} the enemy vessel!`, result === 'hit' ? COLOR.HIT : COLOR.MISS);
+            
+            checkSunk(enemyShips, row, col);
+            
+            render();
+            if (areAllShipsSunk(enemyShips)) {
+                gameActive = false;
+                displayMessage("All enemy vessels sunk! You are victorious!", COLOR.TEXT);
+            } else {
+                isPlayerTurn = false;
+                gameLoop();
+            }
+        });
+
+        // Event listener for the start button
+        startButton.addEventListener('click', initializeGame);
+
+        // Initial render
+        initializeGame();
+    </script>
+</body>
+</html>
